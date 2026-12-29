@@ -1,0 +1,124 @@
+---
+title: "Tailwind CSS 4 en la práctica: tokens, temas y contraste"
+description: "Cómo usar la configuración CSS-first de Tailwind CSS 4 para construir una identidad editorial con modo claro y oscuro sin duplicar clases."
+date: "2026-12-02"
+author: "equipo-editorial"
+tags:
+  - tailwind
+  - accesibilidad
+cover: ondas
+featured: false
+draft: false
+---
+
+import { Callout } from "@/components/mdx/callout";
+
+Tailwind CSS 4 cambió la forma de configurar el diseño: ya no hace falta un `tailwind.config.js` lleno de extensiones. Los tokens viven en CSS, se exponen a las utilidades con `@theme` y el modo oscuro se declara con una variante personalizada. En esta plantilla esa configuración es pequeña, explícita y fácil de cambiar.
+
+## CSS-first, sin archivo de configuración
+
+Todo el sistema visual está en `app/globals.css`. El archivo empieza importando Tailwind y declarando la variante oscura basada en la clase `.dark`:
+
+```css title="app/globals.css"
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+```
+
+El script que se ejecuta antes del primer pintado añade o quita la clase `dark` en el elemento `html`. La variante `dark:` queda disponible para los pocos casos en los que hace falta un ajuste puntual, aunque la mayor parte del diseño no la necesita.
+
+## Tokens semánticos en dos capas
+
+La primera capa son variables CSS con nombres de papel: `--paper`, `--surface`, `--ink`, `--muted`, `--line`, `--accent` y algunos estados. La segunda capa conecta esas variables a Tailwind:
+
+```css title="app/globals.css"
+:root {
+  --paper: #f6f1e7;
+  --surface: #fffdf8;
+  --ink: #141c2c;
+  --accent: #1f49c4;
+}
+
+.dark {
+  --paper: #0d121b;
+  --surface: #141b28;
+  --ink: #f2eee5;
+  --accent: #8eb0ff;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-accent: var(--accent);
+}
+```
+
+Con ese mapeo, los componentes escriben clases como `bg-surface`, `text-ink` o `border-line` y no tienen que saber si el usuario está en modo claro u oscuro. Cambiar un token en `.dark` actualiza toda la interfaz a la vez.
+
+<Callout tipo="consejo" titulo="Nombra por función, no por color">
+  Un token llamado `--accent` sobrevive a un rediseño; uno llamado `--blue-600`
+  obliga a renombrar clases en todos los componentes cuando cambia la paleta.
+</Callout>
+
+## Por qué `@theme inline`
+
+La palabra clave `inline` hace que Tailwind genere las utilidades con la variable CSS directamente, en lugar de copiar el valor resuelto en el momento del build. Es lo que permite que `bg-paper` cambie de color cuando se activa `.dark` sin definir dos utilidades distintas.
+
+```html
+<!-- En claro: var(--paper) = #f6f1e7 · En oscuro: var(--paper) = #0d121b -->
+<body class="bg-paper text-ink">
+  <article class="border-line bg-surface">…</article>
+</body>
+```
+
+Las tipografías siguen el mismo patrón. `next/font/local` define variables como `--font-instrument` o `--font-newsreader` en el elemento `html`, y `@theme inline` las publica como `font-sans`, `font-serif` y `font-mono`. Así los componentes usan `font-serif` sin conocer el nombre de la fuente.
+
+## Modo oscuro sin destellos
+
+El problema clásico del tema oscuro en una web estática es el destello blanco: el HTML llega con el tema claro, el JavaScript se hidrata y solo entonces se aplica la preferencia guardada. La solución aquí es un script mínimo en el `<head>`:
+
+```js
+(function () {
+  try {
+    var pref = localStorage.getItem("blog-starter:theme") || "system";
+    var dark =
+      pref === "dark" ||
+      (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.classList.toggle("dark", dark);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  } catch (error) {}
+})();
+```
+
+Se ejecuta antes de pintar, por lo que el primer frame ya tiene el fondo correcto. El selector de la cabecera ofrece tres opciones —Sistema, Claro y Oscuro— y escucha los cambios del sistema operativo cuando la preferencia es «Sistema».
+
+## Contraste y estados que se entienden
+
+Un tema oscuro no consiste en invertir blanco y negro. En esta plantilla los colores se eligieron buscando dos objetivos:
+
+- **Texto legible:** el texto principal y el secundario superan el contraste AA de 4.5:1 sobre sus fondos en ambos temas.
+- **Estados distinguibles:** los botones primarios usan un token `--on-accent` distinto en claro y oscuro, de modo que el texto siempre contrasta con el fondo de acento.
+
+También hay detalles que no se ven en una captura:
+
+| Elemento   | Decisión                                                                         |
+| ---------- | -------------------------------------------------------------------------------- |
+| Foco       | Contorno de 3 px con desplazamiento, visible sobre fondos claros y oscuros.      |
+| Selección  | Fondo amarillo con texto tinta, legible en ambos temas.                          |
+| Movimiento | `prefers-reduced-motion` reduce animaciones y desactiva el desplazamiento suave. |
+| Código     | Shiki genera variables para tema claro y oscuro; el CSS elige cuál aplicar.      |
+
+## Utilidades propias solo cuando aportan
+
+Tailwind resuelve la mayoría de los estilos, pero algunas piezas se expresan mejor con CSS propio: el texto del artículo (`.prose-article`), el resaltado de código, las portadas SVG y el selector de tema. Están agrupadas al final de `app/globals.css` y usan los mismos tokens que las utilidades.
+
+```css
+.prose-article a:not(.heading-anchor) {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+```
+
+Este equilibrio evita dos extremos: llenar el marcado de clases imposibles de leer y reescribir una hoja de estilos entera al margen de Tailwind. Si mañana cambias la paleta, empieza por `:root` y `.dark`; el resto debería seguir funcionando sin tocar los componentes.

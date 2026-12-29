@@ -1,0 +1,141 @@
+---
+title: "Cache Components en Next.js 16: use cache, etiquetas y Suspense"
+description: "Qué cambia con cacheComponents, cómo se combinan use cache, cacheLife, cacheTag y updateTag, y por qué el laboratorio de esta plantilla lo demuestra en una ruta aislada."
+date: "2026-11-24"
+author: "equipo-editorial"
+tags:
+  - nextjs
+  - rendimiento
+cover: constelacion
+featured: false
+draft: false
+---
+
+import { Callout } from "@/components/mdx/callout";
+
+Durante años, elegir entre una página estática y una dinámica en Next.js era una decisión casi binaria. Cache Components propone otra cosa: una misma ruta puede tener una parte estática lista para servirse al instante y huecos dinámicos que se transmiten cuando están listos. En Blog Starter la bandera está activada y el concepto se explica en `/laboratorio`, sin acoplar el resto del blog.
+
+## Qué activa `cacheComponents`
+
+La configuración de la plantilla incluye dos opciones de nivel superior:
+
+```ts title="next.config.ts"
+const nextConfig: NextConfig = {
+  cacheComponents: true,
+  partialPrefetching: true,
+};
+```
+
+`cacheComponents` habilita `use cache`, `cacheLife`, `cacheTag` y el modelo de renderizado parcial. `partialPrefetching` acompaña a la bandera en Next.js 16.5: el prefetch de un enlace prioriza las partes estáticas y deja los datos dinámicos para el momento de la navegación. En el build, las rutas aparecen como estáticas (`○`), parciales (`◐`) o dinámicas (`ƒ`) según lo que hagan.
+
+<Callout tipo="aviso" titulo="La bandera es global, el uso es local">
+  Activar `cacheComponents` cambia las reglas de renderizado de toda la
+  aplicación. En esta plantilla todas las páginas de contenido siguen siendo
+  estáticas; solo `/laboratorio` usa datos cacheados y dinámicos de forma
+  explícita.
+</Callout>
+
+## Un sello que no cambia en cada visita
+
+La función `getLabSeal` de `app/laboratorio/data.ts` genera un identificador y una marca de tiempo. Si se ejecutara en cada petición, ambos valores serían distintos cada vez. La directiva `"use cache"` indica a Next.js que el resultado puede guardarse y reutilizarse:
+
+```ts title="app/laboratorio/data.ts" {3}
+export async function getLabSeal(): Promise<LabSeal> {
+  "use cache";
+  cacheLife("minutes");
+  cacheTag("laboratorio");
+
+  return {
+    id: crypto.randomUUID(),
+    generatedAt: new Date().toISOString(),
+  };
+}
+```
+
+Las tres líneas hacen trabajos distintos:
+
+- **`"use cache"`** convierte el resultado de la función en una entrada de caché.
+- **`cacheLife("minutes")`** elige un perfil de duración. Los perfiles integrados van de `seconds` a `weeks` y pueden sustituirse por valores propios.
+- **`cacheTag("laboratorio")`** asocia la entrada a una etiqueta que después se puede invalidar de forma selectiva.
+
+El resultado es un sello estable entre recargas y entre navegaciones. Mientras la entrada siga siendo válida, la página puede prerenderizarse con ese valor.
+
+## Invalidar con una Server Action
+
+Ver un valor cacheado está bien; poder renovarlo bajo demanda es más interesante. El formulario del laboratorio apunta a la Server Action `renovarSello`, que importa `updateTag` de `next/cache`:
+
+```ts title="app/laboratorio/actions.ts" {6}
+"use server";
+
+import { updateTag } from "next/cache";
+
+export async function renovarSello(_estado, _formData) {
+  updateTag("laboratorio");
+  return { ok: true, message: "Sello renovado." };
+}
+```
+
+`updateTag` expira inmediatamente las entradas con la etiqueta indicada y vuelve a renderizar la ruta actual. Es la API pensada para Server Actions cuando quieres semántica de «leer lo que acabo de escribir»: tras pulsar el botón, el sello cambia en la misma interacción. Para invalidaciones con un perfil de expiración distinto existe `revalidateTag(tag, profile)`, pero en este caso la inmediatez es justo lo que queremos demostrar.
+
+El formulario usa `useActionState` para conocer el estado pendiente y mostrar el resultado:
+
+```tsx
+const [state, formAction, pending] = useActionState(
+  renovarSello,
+  INITIAL_STATE,
+);
+
+return (
+  <form action={formAction}>
+    <button disabled={pending}>
+      {pending ? "Renovando…" : "Renovar sello"}
+    </button>
+    <p role="status">{state.message}</p>
+  </form>
+);
+```
+
+Como es un `<form action={...}>` normal, también funciona sin JavaScript: el navegador envía el formulario, la acción se ejecuta en el servidor y la página vuelve con el sello actualizado.
+
+## El hueco dinámico y `connection()`
+
+La otra mitad del laboratorio es el panel «Por petición». Su componente espera explícitamente a que exista una petición real antes de renderizar:
+
+```tsx title="components/lab/request-panel.tsx" {2}
+export async function RequestPanel() {
+  await connection();
+  const requestId = crypto.randomUUID();
+  const renderedAt = new Date().toISOString();
+  return <section>…</section>;
+}
+```
+
+`connection()` le dice a Next.js que ese componente no puede formar parte del HTML prerenderizado. Para que el build no falle, la página lo envuelve en un límite de suspensión con su esqueleto:
+
+```tsx
+<Suspense fallback={<RequestPanelSkeleton />}>
+  <RequestPanel />
+</Suspense>
+```
+
+El resultado es un shell estático —cabecera, textos, tarjeta del sello— que llega completo desde el primer momento, y un hueco que se rellena en streaming con la hora y el identificador de esa petición concreta.
+
+## Por qué aislarlo en `/laboratorio`
+
+Cache Components es útil, pero no es gratis en complejidad mental. Un blog puede vivir felizmente con páginas estáticas y contenido local. Por eso la plantilla separa la demo:
+
+1. El resto de rutas no usa `use cache` ni `connection()`, y no depende de la caché para funcionar.
+2. La guía y este artículo documentan el patrón, pero puedes borrar `app/laboratorio` sin romper enlaces del contenido principal.
+3. Si decides quitar la bandera, elimina `cacheComponents` y `partialPrefetching` de `next.config.ts` y las referencias en la navegación y la guía.
+
+<Callout
+  tipo="nota"
+  titulo="La fecha de publicación no usa la hora en tiempo de render"
+>
+  El estado de los artículos programados se calcula cuando Content Collections
+  genera la colección, no durante el renderizado de la página. Así las rutas de
+  contenido no dependen de `Date.now()` en cada petición y pueden
+  prerenderizarse por completo.
+</Callout>
+
+En resumen: si necesitas datos que caducan, se revalidan por etiqueta o conviven con información de la petición, Cache Components te da las piezas. Si solo publicas archivos MDX, el blog sigue siendo estático y la demo queda como un laboratorio para experimentar con seguridad.

@@ -1,0 +1,102 @@
+---
+title: "Accesibilidad y pruebas en un blog: de axe-core a Vitest"
+description: "Qué decisiones de accesibilidad incorpora la plantilla, cómo se organizan las pruebas unitarias y de extremo a extremo, y qué errores concretos detectan antes de publicar."
+date: "2026-11-06"
+author: "equipo-editorial"
+tags:
+  - accesibilidad
+  - pruebas
+cover: horizonte
+featured: false
+draft: false
+---
+
+import { Callout } from "@/components/mdx/callout";
+
+Un blog parece un proyecto sencillo hasta que alguien navega con teclado, amplía el texto al 200 %, activa el modo oscuro o lee los artículos con un lector de pantalla. La accesibilidad no es una capa que se añade al final: son decisiones pequeñas repartidas por todos los componentes. Y como son fáciles de romper sin darse cuenta, aquí van acompañadas de pruebas.
+
+## Decisiones que se notan (o se agradecen)
+
+La plantilla parte de HTML semántico: un solo `h1` por página, secciones con `aria-labelledby`, artículos dentro de `article`, fechas en elementos `time` y navegación con `nav` y etiquetas distintas para escritorio y móvil. Sobre esa base hay cuatro detalles que marcan la diferencia:
+
+- **Enlace de salto:** el primer elemento enfocable permite saltar a `#contenido` sin recorrer la cabecera entera.
+- **Foco visible:** todos los elementos interactivos muestran un contorno de 3 px. El foco nunca se elimina sin sustituirlo.
+- **Menú móvil comprensible:** el botón declara `aria-expanded` y `aria-controls`, se cierra con Escape y se reinicia al cambiar de ruta.
+- **Movimiento reducido:** si el sistema pide menos animación, se desactivan las transiciones y el desplazamiento suave.
+
+Los artículos también tienen que ser accesibles. Los encabezados reciben identificadores y un enlace permanente con `aria-hidden="true"` para que los lectores de pantalla no anuncien un carácter `#` sin contexto. El índice del artículo es una lista de enlaces reales, no una colección de divs con click. En móvil se pliega con `<details>`, que funciona sin JavaScript.
+
+<Callout
+  tipo="consejo"
+  titulo="Prueba con el teclado antes que con la herramienta"
+>
+  Recorre la página con Tab, activa el menú con Enter, ciérralo con Escape y
+  sigue los enlaces del índice con el teclado. Ninguna auditoría automática
+  detecta por ti si el orden de foco tiene sentido.
+</Callout>
+
+## El tema no puede depender de la hidratación
+
+El modo oscuro es un caso típico de parpadeo y de estado inconsistente. Aquí la preferencia se guarda en `localStorage` bajo la clave `blog-starter:theme`, pero el script del `<head>` la aplica antes de que se pinte el cuerpo. El selector de la cabecera es un `<select>` nativo con etiqueta asociada: funciona con teclado, con lector de pantalla y en móvil sin abrir un popover propio.
+
+Si el usuario elige «Sistema», el componente escucha `matchMedia("(prefers-color-scheme: dark)")`. Si cambia la preferencia del sistema con la página abierta, el tema se actualiza sin recargar.
+
+## Dos capas de pruebas
+
+La suite se divide según lo que cada herramienta hace mejor:
+
+| Capa                 | Herramienta              | Qué comprueba                                                                                                 |
+| -------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| Lógica y componentes | Vitest + Testing Library | Funciones puras, renderizado accesible, interacción del buscador, tema y componentes MDX.                     |
+| Producto completo    | Playwright + axe-core    | Rutas reales sobre el build de producción, viewport de escritorio y móvil, teclado, consola y desbordamiento. |
+
+Vitest arranca en menos de dos segundos y permite probar casos límite con datos sintéticos. Playwright construye la aplicación y la sirve como en Vercel, así que los errores de integración —un import de servidor filtrado al cliente, una ruta que no se genera, una etiqueta canónica incorrecta— aparecen antes del despliegue.
+
+```ts title="tests/search.test.ts"
+it("ignora acentos y mayúsculas al buscar", () => {
+  const results = filterPosts(posts, { query: "accesibilidad" });
+  expect(results.map((post) => post.slug)).toContain(
+    "accesibilidad-y-pruebas-en-un-blog",
+  );
+});
+
+it("ordena por lectura más breve sin mutar la entrada", () => {
+  const original = [...posts];
+  const sorted = filterPosts(posts, { sort: "lectura" });
+  expect(posts).toEqual(original);
+  expect(sorted[0]?.readingTime).toBeLessThanOrEqual(
+    sorted.at(-1)?.readingTime ?? 0,
+  );
+});
+```
+
+En el navegador, la búsqueda no espera a que el usuario pulse Enter: filtra mientras escribe y actualiza la URL con `history.replaceState`. La prueba comprueba que el estado sobrevive a una recarga y que el botón «Limpiar filtros» devuelve la lista completa.
+
+## Axe-core en cada ruta
+
+La prueba de accesibilidad recorre la portada, el archivo, un artículo, las etiquetas, la autoría, la guía, el laboratorio y la 404. En cada una ejecuta `AxeBuilder` con las reglas WCAG 2.1 A y AA, comprueba que no hay violaciones, que el documento no desborda horizontalmente y que la consola no registró errores. Después repite la auditoría con el menú móvil abierto.
+
+```ts title="e2e/accessibility.spec.ts"
+const results = await new AxeBuilder({ page })
+  .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+  .analyze();
+expect(results.violations).toEqual([]);
+```
+
+Axe no lo detecta todo: no sabe si un texto alternativo describe bien una imagen ni si el orden de lectura es lógico. Por eso las pruebas automáticas son una red, no el sustituto de revisar la página con teclado y con el modo oscuro activado.
+
+## Qué se prueba en el laboratorio
+
+La demo de Cache Components tiene su propia prueba de extremo a extremo. Primero lee el identificador del sello cacheado, recarga la página y verifica que no ha cambiado; después pulsa «Renovar sello», espera a que la Server Action termine y comprueba que el identificador es distinto. También verifica que el panel dinámico cambia entre peticiones y que el formulario funciona sin JavaScript.
+
+Ese patrón —observar un valor, provocar la mutación, comprobar el efecto— es el mismo que se usa para el tema, los filtros o el borrador ausente. La diferencia está en que aquí la mutación ocurre en el servidor y la prueba demuestra que la invalidación por etiqueta realmente hace lo que promete.
+
+## Un flujo que puedes ejecutar antes de publicar
+
+```bash
+npm run check      # formato, lint, tipos, unitarias y build
+npm run test:e2e   # Playwright + axe sobre el build de producción
+npm audit          # dependencias sin vulnerabilidades conocidas
+```
+
+Con esos tres comandos en verde, el PR está listo para revisión. No garantizan que el diseño guste a todo el mundo, pero sí que las rutas existen, los enlaces internos apuntan donde deben, el contenido no publicado queda fuera y ninguna página nueva rompe la accesibilidad básica.
