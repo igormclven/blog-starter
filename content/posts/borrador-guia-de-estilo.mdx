@@ -1,0 +1,19 @@
+---
+title: "Borrador: guía de estilo editorial"
+description: "Artículo de ejemplo marcado como borrador para comprobar que el contenido no publicado nunca llega a producción."
+date: "2026-12-20"
+author: "equipo-editorial"
+tags:
+  - mdx
+cover: pliegues
+featured: false
+draft: true
+---
+
+Este archivo existe para demostrar cómo funciona el campo `draft`.
+
+En desarrollo se muestra en el archivo con una etiqueta de borrador. En el build de producción se excluye de la portada, del archivo, de las páginas de etiqueta, de RSS y del sitemap, y su URL responde con un 404.
+
+## Cuándo usarlo
+
+Marca un artículo como borrador mientras lo escribes o cuando quieras conservarlo en el repositorio sin publicarlo todavía. Para programar una publicación, deja `draft: false` y usa una fecha futura: el comportamiento es el mismo hasta que llega ese día.

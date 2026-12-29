@@ -1,0 +1,8 @@
+node_modules
+.next
+.content-collections
+playwright-report
+test-results
+package-lock.json
+next-env.d.ts
+lib/route-manifest.json

@@ -1,0 +1,124 @@
+---
+title: "Escribir, revisar y publicar: borradores, fechas y taxonomía"
+description: "El flujo editorial completo de Blog Starter: crear un archivo MDX, elegir tema y portada, trabajar con borradores o fechas futuras y comprobar el resultado antes de desplegar."
+date: "2026-10-28"
+author: "equipo-editorial"
+tags:
+  - mdx
+  - pruebas
+cover: pliegues
+featured: false
+draft: false
+---
+
+import { Callout } from "@/components/mdx/callout";
+
+Publicar en Blog Starter no requiere entrar en un panel ni ejecutar un generador aparte. Creas un archivo, escribes, ejecutas las comprobaciones y haces commit. Esta guía práctica recorre el camino completo, incluidas las reglas que separan lo que se ve en desarrollo de lo que llega a producción.
+
+## Del archivo a la URL
+
+Cada artículo es un archivo `.mdx` en `content/posts`. El nombre del archivo define su dirección: `mi-primer-articulo.mdx` se publica en `/articulos/mi-primer-articulo`. Usa minúsculas, números y guiones; el transform de la colección rechaza mayúsculas, espacios o guiones bajos.
+
+```bash
+# Crear un artículo nuevo
+touch content/posts/mi-primer-articulo.mdx
+
+# Ver el resultado mientras escribes
+npm run dev
+```
+
+Al guardar, Content Collections vuelve a validar el frontmatter y las páginas se regeneran. Si el esquema detecta un problema, el error aparece en la terminal y en el overlay de desarrollo con el nombre del archivo y el campo afectado.
+
+## Un frontmatter mínimo
+
+```yaml
+---
+title: "Cómo organizo mi calendario editorial"
+description: "Un sistema sencillo para planificar publicaciones sin perder el ritmo."
+date: "2027-01-15"
+author: "equipo-editorial"
+tags:
+  - mdx
+  - pruebas
+cover: pliegues
+featured: false
+draft: false
+---
+```
+
+No hace falta rellenar `updatedAt` al crear el archivo. Añádelo cuando hagas una revisión sustancial y quieras que la fecha de modificación aparezca en el artículo, en los metadatos y en el sitemap. Debe ser igual o posterior a `date`; si no, el build falla.
+
+<Callout tipo="aviso" titulo="El título y la descripción también son contenido">
+  El título se muestra en la tarjeta, el artículo, la pestaña, el RSS, el
+  JSON-LD y la imagen Open Graph. La descripción aparece en el archivo, en los
+  resultados de búsqueda y en las tarjetas sociales. Escribe ambas pensando en
+  alguien que todavía no ha abierto el artículo.
+</Callout>
+
+## Temas, autores y portadas
+
+Los temas no se inventan dentro de cada archivo. Viven en `lib/taxonomy.ts`, con un slug, un nombre visible y una descripción que se usa en `/etiquetas`. Para añadir uno nuevo:
+
+```ts title="lib/taxonomy.ts" {2}
+export const TAG_SLUGS = [
+  "nextjs",
+  "diseno-editorial", // nuevo slug
+] as const;
+
+export const TAGS = [
+  // …
+  {
+    slug: "diseno-editorial",
+    name: "Diseño editorial",
+    description: "Jerarquía, tipografía y ritmo visual aplicados a un blog.",
+  },
+];
+```
+
+El esquema Zod importa `TAG_SLUGS`, así que el tema nuevo está disponible inmediatamente en el frontmatter y sus páginas se generan en el siguiente build. La autoría funciona igual con `lib/authors.ts`: cada autor tiene slug, nombre, cargo, biografía e iniciales para el avatar. Con un solo autor registrado, su perfil y sus páginas se mantienen igual de fáciles de ampliar.
+
+Las portadas son SVG generados por código. El campo `cover` elige una de las siete variantes disponibles (`aurora`, `trama`, `ondas`, `constelacion`, `bloques`, `horizonte` o `pliegues`). Cada variante tiene su propia paleta en `lib/covers.ts` y su dibujo en `components/post-cover.tsx`; no hay archivos de imagen que optimizar ni derechos de autor que revisar.
+
+## Borradores y publicaciones programadas
+
+El campo `draft` y la fecha `date` controlan la visibilidad. La regla se aplica en `lib/posts.ts`, la única capa que las páginas usan para leer contenido:
+
+| Estado                                 | En desarrollo                        | En producción                                                    |
+| -------------------------------------- | ------------------------------------ | ---------------------------------------------------------------- |
+| `draft: true`                          | Visible con la etiqueta «Borrador»   | Excluido de todas las listas, RSS y sitemap; su URL responde 404 |
+| `draft: false` y fecha futura          | Visible con la etiqueta «Programado» | Igual que un borrador hasta que la fecha llega                   |
+| `draft: false` y fecha pasada o de hoy | Publicado                            | Publicado                                                        |
+
+La fecha se evalúa cuando Content Collections genera la colección, es decir, al arrancar el servidor de desarrollo y en cada build. En Vercel, un artículo programado para el 15 de enero aparecerá en el primer despliegue que se haga a partir de esa fecha. Si necesitas que se publique solo, sin intervención, tendrías que añadir una tarea programada que dispare un despliegue; para un blog personal suele ser más que suficiente con publicar ese día.
+
+El repositorio incluye `borrador-guia-de-estilo.mdx` como ejemplo. En desarrollo lo verás en el archivo con su distintivo; en la build de producción desaparece. Las pruebas de extremo a extremo comprueban precisamente que su URL devuelve 404 y que no aparece en el HTML del archivo ni del RSS.
+
+## Elegir tema y artículos relacionados
+
+La portada destaca el primer artículo con `featured: true`. Si marcas varios, se usa el más reciente de ellos. Los artículos relacionados no se escriben a mano: `getRelatedPosts` puntúa el resto de publicados según las etiquetas compartidas, la autoría y si están destacados, y devuelve como máximo tres.
+
+Esto significa que la calidad de las relaciones depende de la taxonomía. Si todos los artículos comparten las mismas etiquetas genéricas, las recomendaciones serán menos útiles. Prefiere entre una y tres etiquetas específicas por artículo en lugar de rellenar el máximo permitido.
+
+## Lista de comprobación antes de publicar
+
+1. **Frontmatter completo:** título y descripción informativos, fecha correcta, autor y temas registrados.
+2. **Contenido revisado:** encabezados jerárquicos, enlaces internos que existen y ningún `lorem ipsum` heredado.
+3. **Formato:** ejecuta `npm run format` para dejar Prettier y el plugin de Tailwind en orden.
+4. **Comprobaciones:** `npm run check` debe terminar sin errores; `npm run test:e2e` valida la experiencia completa.
+5. **RSS y sitemap:** si el artículo es publicado, aparece en `/feed.xml` y `/sitemap.xml`; si es borrador, no.
+6. **Commit y despliegue:** sube la rama, revisa la preview de Vercel y fusiona cuando esté listo.
+
+```bash
+npm run format
+npm run check
+npm run test:e2e
+```
+
+<Callout tipo="consejo" titulo="Un artículo, una idea">
+  Si un texto necesita tres títulos principales para cubrir su tema,
+  probablemente sean tres artículos. La plantilla está preparada para crecer:
+  cada pieza nueva se enlaza sola desde su tema, su autoría, el RSS y los
+  relacionados.
+</Callout>
+
+Cuando quieras empezar tu propio blog, borra los artículos de `content/posts` que no necesites y conserva el borrador solo si quieres seguir viendo cómo funciona la visibilidad. El resto —categorías, portadas, páginas de autoría y feeds— se recalcula automáticamente con lo que quede.

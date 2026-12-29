@@ -1,0 +1,142 @@
+---
+title: "SEO técnico sin servicios externos: canonical, JSON-LD, RSS y Open Graph"
+description: "Cómo generar metadatos coherentes, imágenes Open Graph, datos estructurados, sitemap y RSS desde una única configuración de sitio y contenido."
+date: "2026-11-15"
+author: "equipo-editorial"
+tags:
+  - seo
+  - nextjs
+cover: bloques
+featured: false
+draft: false
+---
+
+import { Callout } from "@/components/mdx/callout";
+
+El ejemplo original enlazaba un `feed.xml` que no existía, usaba una imagen Open Graph alojada en un servicio de terceros y no incluía canonical ni sitemap. Blog Starter construye todo el SEO técnico a partir de dos fuentes: la URL del sitio y la colección de artículos publicados. Sin plugins externos, sin claves y sin peticiones a otros dominios.
+
+## Una URL de sitio, tres orígenes
+
+La URL canónica se resuelve en `lib/site.ts` con una función pura y fácil de probar:
+
+```ts title="lib/site.ts"
+export function resolveSiteUrl(sources: SiteUrlSources = {}): string {
+  const explicit =
+    "explicit" in sources ? sources.explicit : process.env.NEXT_PUBLIC_SITE_URL;
+  const vercel =
+    "vercel" in sources
+      ? sources.vercel
+      : process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  return (
+    normalizeSiteUrl(explicit) ?? normalizeSiteUrl(vercel) ?? DEFAULT_SITE_URL
+  );
+}
+```
+
+El orden es deliberado: primero manda la variable explícita, después la URL de producción que Vercel expone automáticamente y, por último, `https://blog-starter-eight-tau.vercel.app`. `normalizeSiteUrl` acepta solo `http` o `https`, añade el protocolo si falta, rechaza credenciales, rutas, query y hash, y elimina la barra final. Un valor inválido se ignora en lugar de propagar una URL rota al canonical o al RSS.
+
+## Metadatos por página
+
+El layout raíz define `metadataBase`, la plantilla de títulos y los metadatos por defecto. Cada ruta estática añade los suyos con un ayudante común:
+
+```ts title="lib/seo.ts"
+export function staticPageMetadata({
+  title,
+  description,
+  path,
+}: Options): Metadata {
+  const socialTitle = `${title} · ${SITE_NAME}`;
+  const image = ogImageMetadata({ title: socialTitle, description });
+  return {
+    title,
+    description,
+    alternates: { canonical: path },
+    openGraph: {
+      type: "website",
+      locale: SITE_LOCALE,
+      url: path,
+      images: [image],
+    },
+    twitter: { card: "summary_large_image", images: [image.url] },
+  };
+}
+```
+
+Los artículos usan `generateMetadata` para construir un `openGraph` de tipo `article` con fecha de publicación, fecha de modificación, autoría y etiquetas. El canonical de cada artículo es absoluto gracias a `metadataBase`, y el título visible se separa del título social.
+
+## Imágenes Open Graph generadas al vuelo
+
+No hay una imagen estática por artículo ni una plantilla alojada fuera. La ruta `app/og/route.tsx` usa `ImageResponse` de `next/og` para componer una tarjeta de 1200 × 630 px con el título, la descripción, el color de la portada y la marca:
+
+```tsx title="app/og/route.tsx"
+export function GET(request: NextRequest) {
+  const title = resolveTitle(request);
+  const description = resolveDescription(request);
+  const accent =
+    COVERS[resolveVariant(request.nextUrl.searchParams.get("variant"))].accent;
+
+  const response = new ImageResponse(
+    <div
+      style={{
+        width: "100%",
+        height: "100%",
+        display: "flex",
+        background: "#f6f1e7",
+      }}
+    >
+      …
+    </div>,
+    { width: 1200, height: 630 },
+  );
+  response.headers.set("Cache-Control", "public, s-maxage=31536000");
+  return response;
+}
+```
+
+La URL se construye con `ogImageUrl`, que codifica título, descripción y variante. El texto se recorta antes de dibujarlo para evitar composiciones gigantes. La respuesta se cachea un año en el borde, así que la primera petición genera el PNG y las siguientes lo reutilizan.
+
+<Callout tipo="nota" titulo="La imagen también es contenido">
+  Si cambias el título de un artículo, cambia la URL de su imagen Open Graph.
+  Eso es intencionado: las redes sociales y los rastreadores no deberían seguir
+  mostrando una tarjeta antigua con el título nuevo.
+</Callout>
+
+## Datos estructurados con sentido
+
+Cada artículo incluye dos bloques JSON-LD: un `BlogPosting` con titular, descripción, fechas, palabras, tiempo de lectura, autoría, editorial, imagen y URL; y un `BreadcrumbList` con Inicio, Artículos y el propio artículo. El sitio añade un `WebSite` con la acción de búsqueda del archivo.
+
+El componente `JsonLd` serializa los objetos y escapa `<` como `\u003c` para que ningún texto de contenido pueda cerrar la etiqueta `script` antes de tiempo. Los datos se generan en el servidor a partir de la misma colección validada; no hay campos duplicados a mano que puedan quedar desincronizados.
+
+## RSS, sitemap, robots y manifest
+
+Cuatro rutas completan la presencia técnica:
+
+| Ruta                    | Implementación           | Qué incluye                                                                   |
+| ----------------------- | ------------------------ | ----------------------------------------------------------------------------- |
+| `/feed.xml`             | Route Handler con `feed` | Títulos, enlaces, fechas, autores, temas e imagen de cada artículo publicado. |
+| `/sitemap.xml`          | `app/sitemap.ts`         | Portada, archivo, temas, guía, laboratorio, autoría, artículos y etiquetas.   |
+| `/robots.txt`           | `app/robots.ts`          | Permiso general y referencia al sitemap y al host canónicos.                  |
+| `/manifest.webmanifest` | `app/manifest.ts`        | Nombre, colores e iconos de 192 y 512 px.                                     |
+
+Todos leen de `getPostSummaries()` o de los catálogos de temas y autores. Un borrador o un artículo con fecha futura no aparece en ninguna de estas salidas, igual que tampoco tiene página propia en producción.
+
+```ts title="app/feed.xml/route.ts"
+export function GET() {
+  const xml = buildFeedXml({
+    posts: getPostSummaries(),
+    siteUrl: getSiteUrl(),
+  });
+  return new Response(xml, {
+    headers: {
+      "Content-Type": "application/rss+xml; charset=utf-8",
+      "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400",
+    },
+  });
+}
+```
+
+El enlace al RSS se anuncia en el `<head>` como tipo alternativo y también en el pie de página. Así cualquier lector puede descubrir la suscripción sin que tengas que registrarla a mano en un directorio.
+
+## Lo que no hace falta para posicionar bien
+
+No hay `keywords` meta, ni ping automático a buscadores, ni un script de terceros que infle el HTML. El SEO técnico de esta plantilla se apoya en lo que los buscadores sí usan: HTML semántico, URLs limpias, canonical correcto, fechas reales en `<time>`, datos estructurados válidos, contenido accesible y una imagen social atractiva. Todo se puede inspeccionar con `curl` y se prueba automáticamente en la suite de extremo a extremo.

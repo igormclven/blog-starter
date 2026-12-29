@@ -1,0 +1,139 @@
+---
+title: "Contenido tipado con Content Collections y MDX"
+description: "Cómo convertir archivos MDX en una colección validada con Zod, derivar índice y tiempo de lectura en el build y compilar el cuerpo con Next.js."
+date: "2026-12-10"
+author: "equipo-editorial"
+tags:
+  - mdx
+  - nextjs
+cover: trama
+featured: false
+draft: false
+---
+
+import { Callout } from "@/components/mdx/callout";
+
+Un blog puede empezar con unos pocos archivos Markdown, pero pronto aparecen las preguntas incómodas: ¿qué pasa si una etiqueta no existe?, ¿por qué este artículo no muestra autor?, ¿cuánto tarda en romperse el RSS cuando falta una fecha? En Blog Starter esas dudas se resuelven antes de llegar al navegador: el contenido se valida en el build y se convierte en una colección tipada.
+
+## Tres herramientas, una tubería
+
+La capa de contenido combina tres piezas con responsabilidades claras:
+
+| Pieza               | Responsabilidad                                                     |
+| ------------------- | ------------------------------------------------------------------- |
+| Content Collections | Descubrir archivos, leer el frontmatter y validarlo con Zod.        |
+| `@next/mdx`         | Compilar el cuerpo MDX y sus componentes con el bundler de Next.js. |
+| `lib/posts.ts`      | Exponer el contenido ya normalizado a las páginas y componentes.    |
+
+Content Collections genera archivos en `.content-collections/generated` que exportan `allPosts`. Ese módulo es el único lugar donde se importa el contenido en bruto; el resto de la aplicación consume funciones como `getPostSummaries()` o `getPostBySlug()`.
+
+## El esquema como contrato editorial
+
+El esquema vive en `content-collections.ts` y describe exactamente lo que un artículo necesita para existir:
+
+```ts title="content-collections.ts"
+const postSchema = z.object({
+  title: z.string().trim().min(4).max(110),
+  description: z.string().trim().min(20).max(280),
+  date: dateSchema,
+  updatedAt: dateSchema.optional(),
+  author: z.enum(AUTHOR_SLUGS),
+  tags: z.array(z.enum(TAG_SLUGS)).min(1).max(4),
+  cover: z.enum(COVER_VARIANTS),
+  featured: z.boolean().default(false),
+  draft: z.boolean().default(false),
+  content: z.string().min(1),
+});
+```
+
+Fíjate en que `author`, `tags` y `cover` no son cadenas libres: son enumeraciones construidas a partir de los catálogos de `lib/authors.ts`, `lib/taxonomy.ts` y `lib/covers.ts`. Si escribes una etiqueta con una errata, Content Collections detiene la generación y te dice qué documento y qué campo fallan. El error aparece en `npm run dev` y en el build, nunca como una tarjeta sin estilo en producción.
+
+<Callout tipo="nota" titulo="Una sola fuente para temas y autores">
+  Para añadir un tema nuevo basta con registrarlo en `lib/taxonomy.ts`. El
+  esquema Zod lo empieza a aceptar y las páginas `/etiquetas/[etiqueta]` se
+  generan automáticamente.
+</Callout>
+
+## Lo que se calcula en el build
+
+El frontmatter no necesita incluir datos que se pueden deducir. La función `transform` recibe el documento validado y añade cuatro cosas:
+
+- **`slug`:** el nombre del archivo sin extensión, comprobado con una expresión regular en kebab-case.
+- **`toc`:** los encabezados de nivel 2 y 3, con los mismos identificadores que genera `rehype-slug`.
+- **`readingTime` y `wordCount`:** calculados a partir del texto plano, sin contar bloques de código ni etiquetas.
+- **`status`:** `published`, `draft` o `scheduled`, según el campo `draft` y la fecha en el momento de la generación.
+
+```ts title="content-collections.ts" {7}
+const mdxContent = createDefaultImport<MDXContent>(
+  `@/content/posts/${_meta.filePath}`,
+);
+const status = post.draft
+  ? "draft"
+  : post.date > todayDateKey()
+    ? "scheduled"
+    : "published";
+
+return {
+  ...post,
+  slug: _meta.path,
+  status,
+  toc: extractTableOfContents(content),
+  readingTime: calculateReadingTime(content),
+  wordCount: countWords(content),
+  mdxContent,
+};
+```
+
+El campo `content` se usa para los cálculos y se descarta del resultado. El cuerpo del artículo no viaja como una cadena gigante al cliente: `createDefaultImport` deja una referencia que Next.js convierte en un import estático del archivo `.mdx` durante la compilación.
+
+## Compilar MDX con Turbopack
+
+`next.config.ts` envuelve la configuración con dos plugins: `@next/mdx` y `withContentCollections`. El orden importa: Content Collections debe ser el envoltorio exterior.
+
+```ts title="next.config.ts"
+const withMDX = createMDX({
+  options: {
+    remarkPlugins: [
+      ["remark-frontmatter"],
+      ["remark-mdx-frontmatter"],
+      ["remark-gfm"],
+    ],
+    rehypePlugins: [
+      ["rehype-slug"],
+      ["rehype-autolink-headings", { behavior: "append" }],
+    ],
+  },
+});
+
+export default withContentCollections(withMDX(nextConfig));
+```
+
+Los plugins se escriben como cadenas y opciones serializables porque Turbopack no puede recibir funciones desde el archivo de configuración. `remark-frontmatter` y `remark-mdx-frontmatter` evitan que el bloque YAML se interprete como contenido, mientras que `remark-gfm` habilita tablas, listas de tareas y notas al pie.
+
+## Markdown normal y componentes cuando hacen falta
+
+Escribir un artículo no debería obligar a importar veinte componentes. El Markdown habitual funciona tal cual y los elementos generados se estilizan desde `mdx-components.tsx`: los enlaces internos usan `next/link`, las tablas se envuelven en un contenedor desplazable y los bloques de código pasan por un componente con botón de copiar.
+
+Cuando un texto necesita algo más expresivo, se importa el componente concreto:
+
+```mdx
+import { Callout } from "@/components/mdx/callout";
+
+<Callout tipo="consejo" titulo="Escribe primero, estiliza después">
+  Puedes empezar con Markdown puro y añadir componentes solo donde aporten
+  claridad.
+</Callout>
+```
+
+Esta combinación mantiene los archivos legibles en cualquier editor y, al mismo tiempo, permite incluir avisos, tablas complejas o cualquier componente de React sin crear una capa de configuración adicional.[^1]
+
+## Por qué no un CMS para empezar
+
+Un CMS externo tiene sentido cuando varias personas editan sin tocar Git o cuando el contenido cambia muchas veces al día. Para una plantilla base, en cambio, los archivos locales ofrecen ventajas difíciles de superar:
+
+1. **Cero configuración:** clonas, instalas y publicas. No hay claves que caduquen ni paneles que mantener.
+2. **Historial completo:** cada cambio editorial queda en Git, con revisión y posibilidad de revertir.
+3. **Mismos tipos en todo el flujo:** el esquema que valida el build es el que documenta la guía y el que usan las pruebas.
+4. **Migración sencilla:** si más adelante conectas un CMS, solo cambia la implementación de `lib/posts.ts`; las páginas siguen recibiendo `PostSummary`.
+
+[^1]: Si añades un componente nuevo, impórtalo explícitamente en el archivo `.mdx`. El mapeo global de `mdx-components.tsx` está pensado para elementos Markdown, no para componentes de autor.

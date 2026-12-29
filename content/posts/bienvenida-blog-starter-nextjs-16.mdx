@@ -1,0 +1,86 @@
+---
+title: "Bienvenida a Blog Starter: un blog estático con Next.js 16"
+description: "Qué incluye esta plantilla, por qué está construida con App Router, MDX tipado y Tailwind CSS 4, y cómo adaptarla a tu propio proyecto."
+date: "2026-12-18"
+author: "equipo-editorial"
+tags:
+  - nextjs
+  - mdx
+cover: aurora
+featured: true
+draft: false
+---
+
+import { Callout } from "@/components/mdx/callout";
+
+**Blog Starter** nace de una idea sencilla: un blog no necesita una base de datos para ser rápido, accesible y fácil de mantener. Este repositorio parte del ejemplo clásico de Vercel y lo lleva a 2026 con una pila actual, contenido tipado y pruebas que cubren lo importante.
+
+Si acabas de clonar la plantilla, este artículo es tu mapa. En pocos minutos entenderás qué piezas hay, por qué están separadas y dónde tocar cuando quieras convertirla en tu blog.
+
+## Lo que ya funciona
+
+La plantilla no es un escaparate vacío. Estas son las funciones que puedes usar hoy mismo:
+
+- **Portada editorial** con artículo destacado, últimos textos y acceso directo a cada tema.
+- **Archivo con búsqueda y filtros** que ignora acentos, sincroniza el estado con la URL y sigue mostrando todos los artículos si JavaScript no carga.
+- **Artículos MDX** con índice lateral, progreso de lectura, código resaltado, avisos, tablas y enlaces permanentes en cada encabezado.
+- **Etiquetas y autoría** con páginas estáticas propias y artículos relacionados calculados en el build.
+- **Tema claro, oscuro o del sistema** sin destellos al navegar entre páginas.
+- **RSS, sitemap, robots, manifest, JSON-LD y Open Graph** generados sin depender de servicios de terceros.
+
+<Callout tipo="consejo" titulo="Empieza por la guía">
+  Si prefieres el manual antes que la teoría, abre la [guía de inicio](/guia).
+  Allí están los comandos, el esquema del frontmatter y las recetas para
+  personalizar la plantilla.
+</Callout>
+
+## Por qué Next.js 16 y App Router
+
+El ejemplo original usaba Pages Router, JavaScript sin tipos y `getStaticProps`. Hoy Next.js 16 organiza las aplicaciones con **App Router** y **Server Components**: el contenido se renderiza en el servidor durante el build y al navegador solo llega el JavaScript necesario para las interacciones.
+
+Esa separación encaja muy bien con un blog. Las páginas de artículo son componentes de servidor que leen una colección tipada, compilan MDX en el build y no envían casi nada de código al cliente. Las pocas piezas que necesitan estado —el buscador, el selector de tema o el botón de copiar código— son componentes cliente pequeños y aislados.
+
+Además, el proyecto usa dos funciones estables de la configuración de Next.js 16:
+
+| Opción            | Para qué sirve                                                                  |
+| ----------------- | ------------------------------------------------------------------------------- |
+| `typedRoutes`     | Comprueba en TypeScript que los enlaces internos apunten a rutas existentes.    |
+| `cacheComponents` | Habilita el modelo de caché con `use cache` que se demuestra en `/laboratorio`. |
+
+## Un artículo, tres capas
+
+Cada texto vive en tres capas que puedes cambiar por separado:
+
+1. **Metadatos:** el frontmatter YAML se valida con Zod a través de Content Collections. Un título demasiado corto, una etiqueta desconocida o una fecha imposible detienen el build con un mensaje claro.
+2. **Cuerpo MDX:** escribes Markdown normal y, cuando lo necesitas, importas componentes como el aviso que estás leyendo.
+3. **Presentación:** `mdx-components.tsx` decide cómo se ven los encabezados, las tablas, los enlaces o los bloques de código en todos los artículos.
+
+```tsx
+// Así se importa un componente dentro de un archivo .mdx
+import { Callout } from "@/components/mdx/callout";
+
+<Callout tipo="nota" titulo="Sin registro global">
+  Los componentes se importan explícitamente, igual que en cualquier archivo de
+  React.
+</Callout>;
+```
+
+Esta separación hace que el contenido sea portable y que el diseño pueda evolucionar sin reescribir los artículos.
+
+## Qué mirar primero si vas a adaptarla
+
+Si tu objetivo es lanzar tu propio blog esta misma semana, este es el orden que recomiendo:
+
+1. Cambia el nombre, la descripción y la URL en `lib/site.ts`.
+2. Ajusta los colores y las tipografías en `app/globals.css` y `app/layout.tsx`.
+3. Edita `content/taxonomy.ts` y `lib/authors.ts` para reflejar tus temas y tu autoría.
+4. Escribe tu primer artículo en `content/posts` y borra los de ejemplo cuando ya no los necesites.
+5. Revisa la sección de despliegue de la guía antes de subir a producción.
+
+> La regla es simple: si algo es configuración del sitio, vive en `lib/site.ts`; si es contenido, vive en `content/`; si es presentación, vive en `app/` y `components/`.
+
+## Lo que viene después
+
+El resto de artículos profundiza en cada decisión técnica: el esquema de contenido, Tailwind CSS 4, Cache Components, SEO técnico, accesibilidad y pruebas. No hace falta leerlos en orden, pero sí te ahorrarán tiempo si vas a modificar la plantilla a fondo.
+
+Empieza por el [archivo de artículos](/articulos), explora las [etiquetas](/etiquetas) o abre directamente el [laboratorio](/laboratorio) para ver una demo aislada de las APIs de caché de Next.js 16. Bienvenido y feliz publicación.
